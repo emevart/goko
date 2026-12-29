@@ -109,7 +109,7 @@ if move start 2>/dev/null; then fail "второй start поверх работ
 [ "$(site_code goko.example)" = 200 ] || fail "второй start сломал работающее"
 docker logs goko-livekit-1 2>&1 | grep -F 'using explicit node IP' | grep -qF '"advertiseInternalIP": true' || fail "LiveKit не взял заданный адрес"
 if docker logs goko-livekit-1 2>&1 | grep -q 'Starting TURN'; then fail "TURN включён"; fi
-[ -z "$(ss -Hln 'sport = :3478')" ] || fail "3478 слушают"
+[ -n "$(ss -Hltn 'sport = :7881')" ] && [ -z "$(ss -Hlun 'sport = :3478')" ] || fail "3478 слушают"
 if curl -s --max-time 3 "http://$me:7880/" >/dev/null; then fail "7880 открыт с адреса машины"; fi
 ok "LiveKit: адреса заданы, TURN нет, 7880 снаружи не виден"
 docker exec goko-game-server-1 node -e "process.exit(process.env.APP_KEY === 'ci(odd' && process.env.MAX_SESSIONS === '2' && !process.env.HETZNER_API ? 0 : 1)" || fail "переменные дошли не такими"
