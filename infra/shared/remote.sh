@@ -328,6 +328,8 @@ case "${1:-}" in
     # движок греется до 5 минут, --wait ждёт здоровья всех
     if ! dc up -d --remove-orphans --wait --wait-timeout 420; then
       dc ps -a --format '{{.Service}} {{.Status}}' >&2
+      # возврат уберёт контейнеры вместе с журналами; у этого в журнале ни ключей, ни речи
+      echo "openai-egress говорит:" >&2; dc logs --no-log-prefix --tail 5 openai-egress >&2 || true
       die "не все сервисы поднялись: docker logs goko-<сервис>-1"
     fi
     dc ps --format '{{.Service}} {{.Status}}'

@@ -145,7 +145,9 @@ services:
       retries: 3
       start_period: 30s
     environment:
-      LIVEKIT_URL: ${LIVEKIT_URL:?}
+      # Внутренний адрес, мимо Caddy: воркер регистрируется до того, как открыты адреса, и не рвётся, когда Caddy
+      # перезапускают соседи. Правило ufw для моста goko0 ставит remote.sh.
+      LIVEKIT_URL: ws://10.77.7.1:7880
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?}
       OPENAI_API_KEY: ${OPENAI_API_KEY:?}
@@ -154,8 +156,6 @@ services:
       VOICE_MODE: ${VOICE_MODE:-realtime}
       GOKO_VOICE: ${GOKO_VOICE:-stone}
       VOICE_SESSION_MAX_MS: ${VOICE_SESSION_MAX_MS:-3600000}
-    extra_hosts:
-      - "${LK_HOST:?}:host-gateway"
     depends_on: [game-server, openai-egress]
     # В покое 0,43 ГБ, потолок за два месяца 0,73; каждый разговор — свой процесс около 0,1–0,15 ГБ, MAX_SESSIONS=2.
     mem_limit: 900m
