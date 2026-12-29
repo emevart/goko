@@ -1,0 +1,26 @@
+# Образы для общей машины одним архивом. Запуск только руками: gh workflow run images.yml --ref main. Архив живёт один день,
+# его забирает infra/shared/move.sh images по короткой ссылке. Реестра нет, права — только чтение кода.
+name: Images
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash infra/shared/images.sh "$GITHUB_SHA" "$RUNNER_TEMP/images.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: goko-images-${{ github.sha }}
+          path: ${{ runner.temp }}/images.tar.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
