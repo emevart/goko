@@ -100,6 +100,8 @@ make_env() {
     name=${pair%%=*}
     [[ " $FRESH " == *" $name "* ]] || bad="$bad $name(незнакомая)"
     [[ ${pair#*=} =~ ^[A-Za-z0-9.:/_-]+$ ]] || bad="$bad $name(недопустимые знаки)"
+    # это имя внутри сети — сам openai-egress: он соединялся бы с собой по кругу
+    [ "$pair" != OPENAI_RELAY_HOST=api.openai.com ] || bad="$bad $name(нужен узел, а не api.openai.com)"
     printf "%s='%s'\n" "$name" "${pair#*=}" >> "$new"
   done
   if [ -z "$bad" ]; then for name in $NEED; do [ -n "$(value "$name" "$new")" ] || bad="$bad $name"; done; fi

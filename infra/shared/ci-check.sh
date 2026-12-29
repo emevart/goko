@@ -6,6 +6,8 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 W=$(mktemp -d)
 me=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+# Узлом сначала служит сам OpenAI, по адресу: его имя внутри сети Гоко занимает openai-egress. Узел из relay.sh — ниже.
+openai=$(getent ahostsv4 api.openai.com | awk 'NR == 1 {print $1}')
 TAG=$(git -C "$HERE" rev-parse HEAD)
 part() { echo; echo "== $*"; }
 ok() { echo "[OK] $*"; }
@@ -67,7 +69,7 @@ printf '#!/usr/bin/env bash\nc=${*: -1}\nexec bash -c "${c//\\/opt\\/goko//srv/o
 printf '#!/usr/bin/env bash\nc=${*: -1}\nexec bash -c "${c/#sudo bash/sudo ${NEW_ENV:-} bash}"\n' > "$W/bin/new-ssh"
 chmod +x "$W/bin/ssh" "$W/bin/new-ssh"
 export PATH="$W/bin:$PATH" GOKO_NEW_SSH=new-ssh GOKO_WEB_HOST=goko.example GOKO_LK_HOST=lk.example GOKO_NODE_PUBLIC_IP=192.0.2.1 \
-  GOKO_NODE_PRIVATE_IP=$me GOKO_RELAY_HOST=api.openai.com GOKO_RELAY_PORT=443 GOKO_TAG=$TAG
+  GOKO_NODE_PRIVATE_IP=$me GOKO_RELAY_HOST=$openai GOKO_RELAY_PORT=443 GOKO_TAG=$TAG
 move() { bash "$HERE/move.sh" "$@"; }
 
 part "образы: собрать, упаковать как артефакт, убрать и загрузить"
@@ -93,7 +95,9 @@ clean() {
 
 part "запуск, который не удался: страницы нет, адрес не отвечает 200"
 sudo mv /opt/goko/web/index.html "$W/index.html"
-if NEW_ENV='GOKO_CERT_WAIT=5' move start; then fail "start не заметил, что адрес не отвечает"; fi
+if NEW_ENV='GOKO_CERT_WAIT=5' move start > "$W/said" 2>&1; then cat "$W/said"; fail "start не заметил, что адрес не отвечает"; fi
+grep -v Container "$W/said"
+grep -q 'не ответил 200' "$W/said" || fail "start упал не там, где должен"
 clean
 ok "снято всё, правила соседа целы"
 sudo mv "$W/index.html" /opt/goko/web/index.html
