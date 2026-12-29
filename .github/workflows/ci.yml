@@ -29,12 +29,3 @@ jobs:
           path: .agent-artifacts/playwright/
           if-no-files-found: ignore
           retention-days: 7
-
-  # Настройки общей машины (infra/shared) настоящими программами: compose, Caddy, LiveKit, HAProxy и узел к OpenAI.
-  # Ключей нет: OpenAI отвечает 401, и это доказывает весь путь.
-  shared:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - run: bash infra/shared/ci-check.sh

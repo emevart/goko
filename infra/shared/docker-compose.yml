@@ -1,14 +1,15 @@
 # Гоко на общей машине с соседями (docs/runbooks/obshchaya-mashina.md). От infra/docker-compose.yml отличается:
 # - своего Caddy нет: на машине один Caddy под systemd, наш адрес — файл goko.caddy;
-# - образы собирает GitHub Actions (.github/workflows/images.yml), здесь ничего не собирается;
+# - все образы, и чужие тоже, приносит move.sh images: их собирает GitHub Actions, здесь ничего не собирается и не скачивается;
 # - у каждого контейнера предел памяти и процессора, движок уступает процессор и память первым;
 # - выход к OpenAI — через openai-egress, прямого пути нет.
-# Руками — только с .env в оболочке, как в remote.sh:
-#   set -a; . /opt/goko/.env; set +a; docker compose --env-file /opt/goko/.env ...
+# Руками: docker compose --env-file /opt/goko/.env -f /opt/goko/shared/docker-compose.yml ...
+# .env пишет remote.sh, значения в нём — в одинарных кавычках: оболочкой его исполнять незачем.
 name: goko
 
 x-common: &common
   restart: unless-stopped
+  pull_policy: never
   security_opt: ["no-new-privileges:true"]
   # voice-agent пишет в лог расшифровки реплик: бессрочно они не хранятся
   logging:
@@ -23,7 +24,7 @@ services:
   # идут одинаково. Узел молчит — вызов падает сразу, напрямую из России не уходит.
   openai-egress:
     <<: *common
-    image: haproxy:3.4-alpine
+    image: haproxy:3.4.11-alpine
     environment:
       OPENAI_RELAY_HOST: ${OPENAI_RELAY_HOST:?}
       OPENAI_RELAY_PORT: ${OPENAI_RELAY_PORT:?}
@@ -46,7 +47,7 @@ services:
 
   livekit:
     <<: *common
-    image: ${LIVEKIT_IMAGE:-livekit/livekit-server:v1.13.6}
+    image: livekit/livekit-server:v1.13.6
     network_mode: host
     command: --config /etc/livekit.yaml
     environment:
@@ -68,7 +69,7 @@ services:
 
   game-server:
     <<: *common
-    image: ghcr.io/emevart/goko-game-server:${GOKO_TAG:?}
+    image: goko-game-server:${GOKO_TAG:?}
     init: true
     stop_grace_period: 30s
     healthcheck:
@@ -91,7 +92,7 @@ services:
       ENGINE_URL: http://go-engine:8788
       ENGINE_KEY: ${ENGINE_KEY:?}
       ENGINE_MOVE_DELAY_MS: ${ENGINE_MOVE_DELAY_MS:-1500}
-      MAX_SESSIONS: ${MAX_SESSIONS:-3}
+      MAX_SESSIONS: ${MAX_SESSIONS:-2}
       SESSION_TTL_MS: ${SESSION_TTL_MS:-7200000}
       TRUST_PROXY: "1"
     volumes:
@@ -108,7 +109,7 @@ services:
 
   go-engine:
     <<: *common
-    image: ghcr.io/emevart/goko-go-engine:${GOKO_TAG:?}
+    image: goko-go-engine:${GOKO_TAG:?}
     init: true
     stop_grace_period: 30s
     healthcheck:
@@ -134,7 +135,7 @@ services:
 
   voice-agent:
     <<: *common
-    image: ghcr.io/emevart/goko-voice-agent:${GOKO_TAG:?}
+    image: goko-voice-agent:${GOKO_TAG:?}
     init: true
     stop_grace_period: 60s
     healthcheck:
@@ -156,15 +157,22 @@ services:
     extra_hosts:
       - "${LK_HOST:?}:host-gateway"
     depends_on: [game-server, openai-egress]
-    # В покое 0,43 ГБ, потолок за два месяца 0,73; каждый разговор — свой процесс около 0,1–0,15 ГБ, MAX_SESSIONS=3.
-    mem_limit: 1000m
-    memswap_limit: 1000m
+    # В покое 0,43 ГБ, потолок за два месяца 0,73; каждый разговор — свой процесс около 0,1–0,15 ГБ, MAX_SESSIONS=2.
+    mem_limit: 900m
+    memswap_limit: 900m
     cpus: 1.0
     oom_score_adj: 400
     pids_limit: 256
 
 networks:
+  # Имя моста и адреса заданы: на 10.77.7.1 слушает сигналинг LiveKit, а правило ufw пускает к нему только с этого моста.
   default:
+    driver_opts:
+      com.docker.network.bridge.name: goko0
+    ipam:
+      config:
+        - subnet: 10.77.7.0/24
+          gateway: 10.77.7.1
   engine:
     internal: true
 

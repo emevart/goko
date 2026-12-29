@@ -1,0 +1,25 @@
+# Репетиция переезда на общую машину (infra/shared) на одноразовой Ubuntu: настоящие Docker, образы, Caddy, ufw, LiveKit.
+# Ключей нет: OpenAI отвечает 401, и это доказывает весь путь.
+name: Shared machine
+
+on:
+  push:
+    paths:
+      - 'infra/shared/**'
+      - 'apps/*/Dockerfile'
+      - 'package-lock.json'
+      - '.github/workflows/shared.yml'
+      - '.github/workflows/images.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash infra/shared/ci-check.sh

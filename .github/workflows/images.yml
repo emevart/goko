@@ -1,5 +1,5 @@
-# Образы для общей машины: она их только скачивает. Запуск только руками (Actions -> Images -> Run workflow) или
-# gh workflow run images.yml --ref main. Тег — полный SHA коммита, он же GOKO_TAG в infra/shared/move.sh.
+# Образы для общей машины одним архивом. Запуск только руками: gh workflow run images.yml --ref main. Архив живёт один день,
+# его забирает infra/shared/move.sh images по короткой ссылке. Реестра нет, права — только чтение кода.
 name: Images
 
 on:
@@ -7,40 +7,20 @@ on:
 
 permissions:
   contents: read
-  packages: write
-
-concurrency:
-  group: images-${{ github.sha }}
 
 jobs:
-  image:
+  images:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      matrix:
-        app: [game-server, go-engine, voice-agent]
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      # чужие действия с правом публикации — по полному SHA
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      - run: bash infra/shared/images.sh "$GITHUB_SHA" "$RUNNER_TEMP/images.tar.gz"
+      - uses: actions/upload-artifact@v4
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: apps/${{ matrix.app }}/Dockerfile
-          platforms: linux/amd64
-          push: true
-          provenance: false
-          tags: ghcr.io/emevart/goko-${{ matrix.app }}:${{ github.sha }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/emevart/goko
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.licenses=MIT
-          cache-from: type=gha,scope=${{ matrix.app }}
-          cache-to: type=gha,scope=${{ matrix.app }},mode=max
+          name: goko-images-${{ github.sha }}
+          path: ${{ runner.temp }}/images.tar.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
