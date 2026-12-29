@@ -26,6 +26,7 @@
 | `decisions/` | журнал решений после спеки, `D-NNNN` | [реестр](decisions/README.md), D-0001…D-0016 |
 | `process/` | как работают агенты и founder | [agent-development](process/agent-development.md) |
 | `runbooks/` | эксплуатация: [vps](runbooks/vps.md) — деплой, логи, режимы API, откат, ресурсы | стадия 1 |
+| `runbooks/` | [переезд на общую машину](runbooks/obshchaya-mashina.md) — порядок, порты, выход к OpenAI, дорога назад | подготовлен 29.12.2026 |
 | `reference/` | грабли и находки, на которые больно наступать дважды | `[TODO]` по мере появления |
 
 Итерация 15.09: [спека общего разговора](superpowers/specs/2026-09-15-goko-conversation-design.md),

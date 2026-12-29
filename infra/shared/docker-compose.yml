@@ -1,0 +1,172 @@
+# Гоко на общей машине с соседями (docs/runbooks/obshchaya-mashina.md). От infra/docker-compose.yml отличается:
+# - своего Caddy нет: на машине один Caddy под systemd, наш адрес — файл goko.caddy;
+# - образы собирает GitHub Actions (.github/workflows/images.yml), здесь ничего не собирается;
+# - у каждого контейнера предел памяти и процессора, движок уступает процессор и память первым;
+# - выход к OpenAI — через openai-egress, прямого пути нет.
+# Руками — только с .env в оболочке, как в remote.sh:
+#   set -a; . /opt/goko/.env; set +a; docker compose --env-file /opt/goko/.env ...
+name: goko
+
+x-common: &common
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  # voice-agent пишет в лог расшифровки реплик: бессрочно они не хранятся
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  # Адрес api.openai.com внутри сети Гоко. Поток идёт к узлу за границей нетронутым: TLS остаётся между приложением и
+  # OpenAI, ни здесь, ни на узле ключ и голос не видны. Кодам приложений знать об этом не нужно, и HTTPS, и WebSocket
+  # идут одинаково. Узел молчит — вызов падает сразу, напрямую из России не уходит.
+  openai-egress:
+    <<: *common
+    image: haproxy:3.4-alpine
+    environment:
+      OPENAI_RELAY_HOST: ${OPENAI_RELAY_HOST:?}
+      OPENAI_RELAY_PORT: ${OPENAI_RELAY_PORT:?}
+    volumes:
+      - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    networks:
+      default:
+        aliases: ["api.openai.com"]
+    # 200 — узел отвечает и за ним настоящий OpenAI: проверка в haproxy.cfg сверяет сертификат
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8404/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    mem_limit: 64m
+    memswap_limit: 64m
+    cpus: 0.25
+    pids_limit: 64
+
+  livekit:
+    <<: *common
+    image: ${LIVEKIT_IMAGE:-livekit/livekit-server:v1.13.6}
+    network_mode: host
+    command: --config /etc/livekit.yaml
+    environment:
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?}: ${LIVEKIT_API_SECRET:?}"
+    volumes:
+      - /opt/goko/livekit.yaml:/etc/livekit.yaml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7880/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    mem_limit: 192m
+    memswap_limit: 192m
+    cpus: 0.75
+    # звук не ждёт: при нехватке процессора LiveKit получает его раньше остальных
+    cpu_shares: 2048
+    pids_limit: 128
+
+  game-server:
+    <<: *common
+    image: ghcr.io/emevart/goko-game-server:${GOKO_TAG:?}
+    init: true
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/health').then((r) => r.json()).then((j) => process.exit(j.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    # Только 127.0.0.1: порты Docker обходят ufw.
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      APP_KEY: ${APP_KEY:?}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?}
+      GOKO_PLAYER_MODE: ${GOKO_PLAYER_MODE:-persona}
+      LIVEKIT_URL: ${LIVEKIT_URL:?}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?}
+      AGENT_NAME: ${AGENT_NAME:-goko}
+      ENGINE_URL: http://go-engine:8788
+      ENGINE_KEY: ${ENGINE_KEY:?}
+      ENGINE_MOVE_DELAY_MS: ${ENGINE_MOVE_DELAY_MS:-1500}
+      MAX_SESSIONS: ${MAX_SESSIONS:-3}
+      SESSION_TTL_MS: ${SESSION_TTL_MS:-7200000}
+      TRUST_PROXY: "1"
+    volumes:
+      - /opt/goko/data:/data
+    # Свой публичный адрес из контейнера за NAT 1:1 может не открыться (hairpin): имя LiveKit ведёт сразу на Caddy этой машины.
+    extra_hosts:
+      - "${LK_HOST:?}:host-gateway"
+    networks: [default, engine]
+    depends_on: [go-engine, openai-egress]
+    mem_limit: 192m
+    memswap_limit: 192m
+    cpus: 0.5
+    pids_limit: 128
+
+  go-engine:
+    <<: *common
+    image: ghcr.io/emevart/goko-go-engine:${GOKO_TAG:?}
+    init: true
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8788/health').then((r) => r.json()).then((j) => process.exit(j.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 320s
+    environment:
+      ENGINE_KEY: ${ENGINE_KEY:?}
+    volumes:
+      - engine_logs:/app/analysis_logs
+    # Движку интернет не нужен: к нему ходит только game-server.
+    networks: [engine]
+    # Живой расход 0,7 ГБ, потолок за два месяца 0,76. Не больше одного ядра, вес процессора в восемь раз меньше обычного,
+    # а когда памяти не хватает всей машине, ядро ОС снимает его первым: партия подождёт перезапуска, соседи — нет.
+    mem_limit: 900m
+    memswap_limit: 900m
+    cpus: ${ENGINE_CPUS:-1.0}
+    cpu_shares: 128
+    oom_score_adj: 800
+    pids_limit: 128
+
+  voice-agent:
+    <<: *common
+    image: ghcr.io/emevart/goko-voice-agent:${GOKO_TAG:?}
+    init: true
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081/').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    environment:
+      LIVEKIT_URL: ${LIVEKIT_URL:?}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?}
+      APP_KEY: ${APP_KEY:?}
+      AGENT_NAME: ${AGENT_NAME:-goko}
+      VOICE_MODE: ${VOICE_MODE:-realtime}
+      GOKO_VOICE: ${GOKO_VOICE:-stone}
+      VOICE_SESSION_MAX_MS: ${VOICE_SESSION_MAX_MS:-3600000}
+    extra_hosts:
+      - "${LK_HOST:?}:host-gateway"
+    depends_on: [game-server, openai-egress]
+    # В покое 0,43 ГБ, потолок за два месяца 0,73; каждый разговор — свой процесс около 0,1–0,15 ГБ, MAX_SESSIONS=3.
+    mem_limit: 1000m
+    memswap_limit: 1000m
+    cpus: 1.0
+    oom_score_adj: 400
+    pids_limit: 256
+
+networks:
+  default:
+  engine:
+    internal: true
+
+volumes:
+  engine_logs:

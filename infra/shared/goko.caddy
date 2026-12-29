@@ -1,0 +1,23 @@
+# Гоко: пишет infra/shared/remote.sh проекта goko, следующая выкладка перезапишет. Журнала запросов нет.
+__WEB_HOST__ {
+	request_body {
+		max_size 1MB
+	}
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8787 {
+			flush_interval -1
+		}
+	}
+	handle {
+		encode zstd gzip
+		root * /opt/goko/web
+		try_files {path} /index.html
+		file_server {
+			hide .*
+		}
+	}
+}
+
+__LK_HOST__ {
+	reverse_proxy 127.0.0.1:7880
+}
